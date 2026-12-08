@@ -87,6 +87,39 @@ function extractRows(block: any): Row[] {
 }
 
 /**
+ * Every row of every block of `type`, the way the app's getTable reads them:
+ * a section can hold more than one table of a type (for example an imported
+ * linkedBlock headers-table next to a local one). When an enabled key appears
+ * more than once, local rows win over imported ones (attrs.importedFrom).
+ */
+function collectTable(blocks: Block[], type: string): Row[] {
+  const tagged: Array<Row & { imported: boolean }> = []
+  for (const block of blocks as any[]) {
+    if (block?.type !== type) continue
+    const imported = Boolean(block.attrs?.importedFrom)
+    for (const row of extractRows(block)) tagged.push({ ...row, imported })
+  }
+  const localKeys = new Set(tagged.filter(r => r.enabled && !r.imported).map(r => r.key))
+  return tagged
+    .filter(r => !(r.enabled && r.imported && localKeys.has(r.key)))
+    .map(({ imported: _imported, ...row }) => row)
+}
+
+/** The options-table as request metadata, matching the app's sendRequestHybrid. */
+function optionsMetadata(blocks: Block[]): Record<string, unknown> {
+  const options: Record<string, string> = {}
+  for (const row of collectTable(blocks, 'options-table')) {
+    if (row.enabled) options[row.key] = row.value
+  }
+  const metadata: Record<string, unknown> = {}
+  if (options.follow_redirects?.trim().toLowerCase() === 'false') metadata.follow_redirects = false
+  if (options.client_certificate?.trim()) metadata.client_certificate = options.client_certificate.trim()
+  const tls = options.disable_tls_verification?.trim().toLowerCase()
+  if (tls === 'true' || tls === 'false') metadata.disable_tls_verification = tls === 'true'
+  return metadata
+}
+
+/**
  * Try to parse a REST request from an array of blocks.
  * Returns null when the blocks do not contain a REST request
  * (e.g. GraphQL or socket blocks are present instead).
@@ -109,9 +142,10 @@ export async function buildRequest(blocks: Block[]): Promise<RestApiRequestState
   }
   if (!url) return null
 
-  const headers     = extractRows(blocks.find((b: any) => b.type === 'headers-table') ?? {})
-  const queryParams = extractRows(blocks.find((b: any) => b.type === 'query-table')   ?? {})
-  const pathParams  = extractRows(blocks.find((b: any) => b.type === 'path-table')    ?? {})
+  const headers     = collectTable(blocks, 'headers-table')
+  const queryParams = collectTable(blocks, 'query-table')
+  const pathParams  = collectTable(blocks, 'path-table')
+  const cookies     = collectTable(blocks, 'cookies-table').filter(c => c.enabled)
 
   let body: string | undefined
   let contentType: string | undefined
@@ -173,12 +207,13 @@ export async function buildRequest(blocks: Block[]): Promise<RestApiRequestState
     headers,
     queryParams,
     pathParams,
+    ...(cookies.length > 0 ? { cookies } : {}),
     body,
     contentType,
     bodyParams,
     binary,
-    metadata: {},
-  }
+    metadata: optionsMetadata(blocks),
+  } as RestApiRequestState
 }
 
 // ─── RunnerFactory ────────────────────────────────────────────────────────────
