@@ -98,7 +98,7 @@ content:
 
 ### path-table — Path Parameters
 
-For URLs with `{id}` or `:id` segments:
+For URLs with `{id}` segments. Only the `{name}` style is substituted, a `:id` segment is sent as written:
 
 ```yaml
 ---
