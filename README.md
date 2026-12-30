@@ -14,6 +14,7 @@ HTTP/REST API testing toolkit with an extensible request pipeline, rich body typ
 - Environment variable substitution
 - cURL import via paste
 - Response visualization with status, headers, and body
+- Filter a JSON response with jq, and turn the result into assertions or a runtime variable
 - Collapsible response sections
 - Syntax highlighting for JSON and XML responses
 - Request/response pipeline integration
