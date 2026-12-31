@@ -1,12 +1,15 @@
 import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check, Copy, Filter, ListChecks, Variable, X } from "lucide-react";
 import { useVoidenEditorStore } from "@/core/editors/voiden/VoidenEditor";
 import { JqClient } from "../lib/jq/client";
 import { MAX_FIELDS, type FilterResult } from "../lib/jq/evaluate";
 import { assertionField, captureExpression } from "../lib/jq/fields";
-import { addAssertions, addVariable, type ResponseSource } from "../lib/jq/insertRows";
+import { addAssertions, addVariable, type LinkedBlocks, type ResponseSource } from "../lib/jq/insertRows";
 
 const TYPING_PAUSE_MS = 250;
+/** Where the app keeps the content of linked files (LinkedFile.tsx). */
+const LINKED_FILES = "voiden-wrapper:linkedFileContent";
 
 /** The filter of each request, so it is still there after the next run or a tab switch. */
 const savedFilters = new Map<string, string>();
@@ -84,6 +87,7 @@ export const ResponseFilterBar: React.FC<ResponseFilterState & { source: Respons
   source,
 }) => {
   const editor: any = useVoidenEditorStore((s: any) => s.editor);
+  const queryClient = useQueryClient();
   const [note, setNote] = React.useState("");
   const [copied, setCopied] = React.useState(false);
   React.useEffect(() => setNote(""), [filter]);
@@ -125,8 +129,13 @@ export const ResponseFilterBar: React.FC<ResponseFilterState & { source: Respons
       </button>
     </span>
   );
-  const createAction = (label: string, icon: React.ReactNode, purpose: "assertion" | "variable", create: () => string) =>
-    action(label, icon, live ? whyNot(ready!, purpose) : "Open this request's file to use this", () => setNote(create()));
+  const createAction = (label: string, icon: React.ReactNode, purpose: "assertion" | "variable", create: (linkedBlocks: LinkedBlocks) => string) =>
+    action(label, icon, live ? whyNot(ready!, purpose) : "Open this request's file to use this", async () => {
+      // A linked file may have changed on disk since it was loaded.
+      await queryClient.refetchQueries({ queryKey: [LINKED_FILES] });
+      if (live.isDestroyed) return;
+      setNote(create(({ originalFile, sectionUid }) => queryClient.getQueryData([LINKED_FILES, originalFile, sectionUid ?? null])));
+    });
 
   return (
     <div className="border-b border-border" onClick={(e) => e.stopPropagation()}>
@@ -157,9 +166,9 @@ export const ResponseFilterBar: React.FC<ResponseFilterState & { source: Respons
               copy,
             )}
             {source && editor?.schema?.nodes["assertions-table"] &&
-              createAction("Create assertions from the result", <ListChecks size={13} />, "assertion", () => addAssertions(live, source, ready.fields!))}
+              createAction("Create assertions from the result", <ListChecks size={13} />, "assertion", (linked) => addAssertions(live, source, ready.fields!, linked))}
             {source &&
-              createAction("Create a runtime variable from the result", <Variable size={13} />, "variable", () => addVariable(live, source, ready.fields![0]))}
+              createAction("Create a runtime variable from the result", <Variable size={13} />, "variable", (linked) => addVariable(live, source, ready.fields![0], linked))}
           </>
         )}
         {filter && action("Clear the filter", <X size={13} />, null, () => setFilter(""))}

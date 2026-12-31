@@ -12,16 +12,43 @@ export interface ResponseSource {
   sectionId: string;
 }
 
-/** `null` when the request was deleted, or comes from a linked file. */
+/** The top-level blocks the app loaded for a linked file, or undefined when it has none. */
+export type LinkedBlocks = (link: { originalFile: string; sectionUid: string | null }) => any[] | undefined;
+
+/** How many requests a linked file adds after its first one. Infinity when that isn't known. */
+function extraRequests(link: any, linkedBlocks: LinkedBlocks, depth = 0): number {
+  if (depth > 10) return 0; // Where the app stops too, e.g. for files that link each other.
+  const blocks = linkedBlocks(link);
+  if (!blocks) return Infinity;
+  let extra = 0;
+  blocks.forEach((block, i) => {
+    // A separator at the top doesn't count: the open file has its own.
+    if (block.type === "request-separator" && i > 0) extra++;
+    else if (block.type === "linkedFile") extra += extraRequests(block.attrs, linkedBlocks, depth + 1);
+  });
+  return extra;
+}
+
+/**
+ * `null` when the request was deleted, or comes from a linked file with several requests:
+ * a table can only go after the whole link, where it would belong to the last of them.
+ */
 type Section = { from: number; to: number } | null;
 
-function findSection(doc: any, sectionId: string): Section {
+function findSection(doc: any, sectionId: string, linkedBlocks: LinkedBlocks): Section {
   let from = sectionId === "default" ? 0 : -1;
   let to = doc.content.size;
   let index = 0;
   let closed = false;
+  let severalLinked = false;
   doc.forEach((child: any, offset: number) => {
-    if (closed || child.type.name !== "request-separator") return;
+    if (closed) return;
+    if (child.type.name === "linkedFile") {
+      const extra = extraRequests(child.attrs, linkedBlocks);
+      index += extra;
+      if (from >= 0 && extra > 0) severalLinked = true;
+    }
+    if (child.type.name !== "request-separator") return;
     index++;
     if (from >= 0) {
       to = offset;
@@ -30,7 +57,7 @@ function findSection(doc: any, sectionId: string): Section {
       from = offset + child.nodeSize;
     }
   });
-  return from < 0 ? null : { from, to };
+  return from < 0 || severalLinked ? null : { from, to };
 }
 
 /** The section's own block of this type. Blocks linked from another file are not in the document. */
@@ -85,9 +112,9 @@ const GONE = "This request isn't in the open file";
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /** Both return the message to show. */
-export function addAssertions(editor: any, source: ResponseSource, fields: ResultField[]): string {
+export function addAssertions(editor: any, source: ResponseSource, fields: ResultField[], linkedBlocks: LinkedBlocks): string {
   const { doc } = editor.state;
-  const section = findSection(doc, source.sectionId);
+  const section = findSection(doc, source.sectionId, linkedBlocks);
   if (!section) return GONE;
   const existing = new Set(rowsOf(findBlock(doc, section, "assertions-table")?.node).map((row) => cellText(row, 1)));
   const rows: string[][] = [];
@@ -101,9 +128,9 @@ export function addAssertions(editor: any, source: ResponseSource, fields: Resul
   return `Added ${count(rows.length, "assertion")}`;
 }
 
-export function addVariable(editor: any, source: ResponseSource, field: ResultField): string {
+export function addVariable(editor: any, source: ResponseSource, field: ResultField, linkedBlocks: LinkedBlocks): string {
   const { doc } = editor.state;
-  const section = findSection(doc, source.sectionId);
+  const section = findSection(doc, source.sectionId, linkedBlocks);
   if (!section) return GONE;
   const expression = captureExpression(field)!;
   const inSection = rowsOf(findBlock(doc, section, "runtime-variables")?.node);

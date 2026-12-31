@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
-import { addAssertions, addVariable } from "../src/lib/jq/insertRows";
+import * as rows from "../src/lib/jq/insertRows";
 
 const block = { group: "block", content: "table", attrs: { importedFrom: { default: null } } };
 const schema = new Schema({
@@ -12,6 +12,7 @@ const schema = new Schema({
     text: {},
     request: { group: "block" },
     "request-separator": { group: "block", attrs: { uid: { default: null } } },
+    linkedFile: { group: "block", attrs: { originalFile: {}, sectionUid: { default: null } } },
     table: { content: "tableRow+" },
     tableRow: { content: "tableCell+" },
     tableCell: { content: "paragraph+" },
@@ -53,6 +54,17 @@ function shape(editor: any) {
 }
 const id = { path: ["id"], type: "number", value: "7" };
 const name = { path: ["name"], type: "string", value: "Ann" };
+const link = (originalFile: string, sectionUid: string | null = null) => ({ type: "linkedFile", attrs: { originalFile, sectionUid } });
+/** What the app has loaded for each linked file. */
+const files: Record<string, any[]> = {
+  "one.void": [request, line],
+  "one-named.void": [separator("n"), request],
+  "two.void": [request, separator("second"), request],
+  "nested.void": [request, link("two.void")],
+};
+const linkedBlocks = ({ originalFile, sectionUid }: any) => (sectionUid ? [request] : files[originalFile]);
+const addAssertions = (editor: any, source: rows.ResponseSource, fields: any[]) => rows.addAssertions(editor, source, fields, linkedBlocks);
+const addVariable = (editor: any, source: rows.ResponseSource, field: any) => rows.addVariable(editor, source, field, linkedBlocks);
 const from = (sectionId: string) => ({ tabId: "t", sectionId });
 
 test("a new table goes to the end of its request, before the empty last line", () => {
@@ -99,4 +111,36 @@ test("a deleted request changes nothing", () => {
   assert.equal(addAssertions(editor, from("gone"), [id]), "This request isn't in the open file");
   assert.equal(addVariable(editor, from("gone"), id), "This request isn't in the open file");
   assert.deepEqual(shape(editor), ["request"]);
+});
+
+const GONE = "This request isn't in the open file";
+
+test("a request from a linked file with several requests changes nothing", () => {
+  for (const file of ["two.void", "nested.void", "not-loaded.void"]) {
+    const editor = editorWith(link(file), separator("b"), link(file), separator("own"), request);
+    for (const section of ["default", "b", "second"]) {
+      assert.equal(addAssertions(editor, from(section), [id]), GONE, `${file} ${section}`);
+      assert.equal(addVariable(editor, from(section), id), GONE, `${file} ${section}`);
+    }
+    assert.deepEqual(shape(editor), ["linkedFile", "request-separator", "linkedFile", "request-separator", "request"]);
+    assert.equal(addAssertions(editor, from("own"), [id]), "Added 1 assertion");
+    assert.equal(shape(editor).length, 6);
+  }
+});
+
+test("a linked file with one request, or one linked request, still gets the table after it", () => {
+  for (const linked of [link("one.void"), link("one-named.void"), link("two.void", "second")]) {
+    const editor = editorWith(linked, separator("own"), request);
+    assert.equal(addAssertions(editor, from("default"), [id]), "Added 1 assertion");
+    assert.deepEqual(shape(editor), ["linkedFile", ["Assert body.id|body.id|equals|7"], "request-separator", "request"]);
+  }
+});
+
+test("a request known by its position is counted after the linked file's requests", () => {
+  const editor = editorWith(link("two.void"), separator(null), request, separator(null), request);
+  assert.equal(addAssertions(editor, from("#1"), [id]), GONE);
+  assert.equal(addAssertions(editor, from("#2"), [id]), "Added 1 assertion");
+  assert.deepEqual(shape(editor), [
+    "linkedFile", "request-separator", "request", ["Assert body.id|body.id|equals|7"], "request-separator", "request",
+  ]);
 });
