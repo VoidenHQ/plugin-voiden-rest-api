@@ -7,6 +7,7 @@
   "main": "./src/plugin.ts",
   "scripts": {
     "build": "node build.mjs",
+    "test": "esbuild test/*.test.ts --bundle --platform=node --format=esm --packages=external --outdir=.tmp-test --log-level=warning && node --test .tmp-test/*.test.js",
     "release": "node build.mjs && node generate-manifest.mjs"
   },
   "peerDependencies": {
@@ -17,6 +18,7 @@
   "devDependencies": {
     "@voiden/sdk": "1.0.10",
     "esbuild": "^0.20.0",
+    "jq-wasm": "3.0.0-jq-1.8.2",
     "jsonc-parser": "^3.3.1",
     "lossless-json": "^4.3.0",
     "typescript": "^5.0.0",

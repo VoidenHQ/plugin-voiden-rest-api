@@ -21,6 +21,7 @@ function losslessNumberParser(v: string): number | LosslessNumber {
   return Number(v);
 }
 import { AlertCircle, Check, ChevronDown, Copy, Download, Eye, FileDown, FileText, WrapText } from "lucide-react";
+import { ResponseFilterBar, useResponseFilter } from "../components/ResponseFilter";
 
 type LangOption = { label: string; value: string };
 const LANG_OPTIONS: LangOption[] = [
@@ -190,9 +191,6 @@ export const createResponseBodyNode = (
 
     const [showFullContent, setShowFullContent] = React.useState(false);
     const [highlightEnabled, setHighlightEnabled] = React.useState(false);
-    const isTruncated = !showFullContent && totalBodySize > TRUNCATE_THRESHOLD;
-    const showHighlightBtn = showFullContent && !highlightEnabled && totalBodySize > TRUNCATE_THRESHOLD;
-
     // Read parent's openNodes state - automatically updates when parent changes
     const { openNodes } = useParentResponseDoc(editor, getPos);
     const isCollapsed = !openNodes.includes("response-body");
@@ -206,6 +204,16 @@ export const createResponseBodyNode = (
     })();
     const effectiveLang = langOverride === "auto" ? autoLang : langOverride;
     const canPrettify = PRETTIFIABLE_LANGS.has(effectiveLang);
+
+    const canFilter = effectiveLang === "json" && viewMode === "raw" && !isBinary;
+    const responseSource = editor.storage.responseSource;
+    const responseFilter = useResponseFilter(canFilter ? serializedBody : null, responseSource);
+    // Undefined without a filter or when it failed: then the response itself is shown.
+    const filteredBody = canFilter ? responseFilter.result?.output : undefined;
+
+    const shownSize = filteredBody?.length ?? totalBodySize;
+    const isTruncated = !showFullContent && shownSize > TRUNCATE_THRESHOLD;
+    const showHighlightBtn = showFullContent && !highlightEnabled && shownSize > TRUNCATE_THRESHOLD;
 
     // Handle click - toggle this node open/closed
     const handleSetActive = () => {
@@ -494,6 +502,7 @@ export const createResponseBodyNode = (
 
     // Render raw content
     const renderRaw = () => {
+      if (filteredBody === "") return null; // the filter bar says there are no results
       if (langOverride === "hex") return renderHex();
       if (langOverride === "base64") return renderBase64();
       if (langOverride === "raw") return renderRawNoHighlight();
@@ -543,8 +552,8 @@ export const createResponseBodyNode = (
       const lang = effectiveLang;
 
       // Use memoized serialized body; apply prettify if toggled
-      let displayValue = serializedBody ?? String(body);
-      if (isPrettified && canPrettify) {
+      let displayValue = filteredBody ?? serializedBody ?? String(body);
+      if (isPrettified && canPrettify && filteredBody === undefined) {
         displayValue = prettifyContent(displayValue, lang);
       }
 
@@ -569,6 +578,10 @@ export const createResponseBodyNode = (
               z-index: 10 !important;
               background: var(--bg) !important;
             }
+            /* The editor marks anything but a single object or array as an error, and jq prints plain values. */
+            .response-body-filtered .cm-lintRange { background: none !important; }
+            .response-body-filtered .cm-lintPoint::after,
+            .response-body-filtered .cm-tooltip-lint { display: none !important; }
           `}</style>
           {isTruncated && (
             <div className="flex justify-end">
@@ -576,7 +589,7 @@ export const createResponseBodyNode = (
                 onClick={(e) => { e.stopPropagation(); setShowFullContent(true); }}
                 className="flex items-center shrink-0 whitespace-nowrap cursor-pointer px-4 py-2 text-accent"
               >
-                Show full response
+                {filteredBody === undefined ? "Show full response" : "Show full result"}
                 <ChevronDown size={14} className="ml-1" />
               </button>
             </div>
@@ -592,7 +605,7 @@ export const createResponseBodyNode = (
               </button>
             </div>
           )}
-          <div className="response-body-editor">
+          <div className={`response-body-editor ${filteredBody === undefined ? "" : "response-body-filtered"}`}>
             <CodeEditor
               readOnly
               lang={lang}
@@ -869,6 +882,8 @@ export const createResponseBodyNode = (
                   )}
                 </div>
               </div>
+
+              {canFilter && serializedBody !== null && <ResponseFilterBar {...responseFilter} source={responseSource} />}
 
               {isBinary
                 ? renderBinaryView()

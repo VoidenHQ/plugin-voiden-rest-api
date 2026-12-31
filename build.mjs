@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { build } from 'vite'
+import { build as bundle } from 'esbuild'
 import { readFileSync, existsSync, copyFileSync } from 'fs'
 import { resolve } from 'path'
 
@@ -87,10 +88,30 @@ function shimPlugin() {
   }
 }
 
+/** The jq worker as text: a plugin is a single file, so it starts its worker from a blob. */
+function jqWorkerPlugin() {
+  const id = 'virtual:jq-worker'
+  return {
+    name: 'jq-worker',
+    resolveId: (source) => (source === id ? `\0${id}` : null),
+    async load(source) {
+      if (source !== `\0${id}`) return null
+      const { outputFiles } = await bundle({
+        entryPoints: ['./src/lib/jq/worker.ts'],
+        bundle: true, format: 'iife', platform: 'browser', target: 'es2022', minify: true, write: false,
+        // Only reached when jq runs in Node.
+        external: ['module', 'node:*'],
+      })
+      return `export default ${JSON.stringify(outputFiles[0].text)}`
+    },
+  }
+}
+
 await build({
   configFile: false,
   plugins: [
     shimPlugin(),
+    jqWorkerPlugin(),
     { name:'skip-css', resolveId(id){if(id.endsWith('.css'))return'\0empty'},load(id){if(id==='\0empty')return'export default {}'} },
     { name:'node-buffer',enforce:'pre',resolveId(id){if(id==='buffer')return'\0buf'},load(id){if(id==='\0buf')return'export const Buffer=globalThis.Buffer;export default{Buffer:globalThis.Buffer}'} },
   ],
